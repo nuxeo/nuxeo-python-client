@@ -8,6 +8,7 @@ Release date: ``2026-MM-DD``
 
 - `NXPY-278 <https://hyland.atlassian.net/browse/NXPY-278>`__: Create and publish git tag on successful release
 - `NXPY-279 <https://hyland.atlassian.net/browse/NXPY-279>`__: Upgrade GitHub actions to NodeJS 24 versions
+- `NXPY-281 <https://hyland.atlassian.net/browse/NXPY-281>`__: User ID to username resolution missing
 
 7.1.0
 -----
