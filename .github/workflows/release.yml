@@ -34,7 +34,7 @@ jobs:
         with:
           ref: ${{ needs.resolve-release-ref.outputs.sha }}
       - name: Install uv
-        uses: astral-sh/setup-uv@v10
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
       - name: Set up Python
         run: |
           uv venv --seed --python 3.13.1 "$RUNNER_TEMP/py" # Maximum supported version
@@ -55,7 +55,7 @@ jobs:
         with:
           ref: ${{ needs.resolve-release-ref.outputs.sha }}
       - name: Install uv
-        uses: astral-sh/setup-uv@v10
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
       - name: Set up Python
         run: |
           uv venv --seed --python 3.13.1 "$RUNNER_TEMP/py" # Maximum supported version
@@ -103,7 +103,7 @@ jobs:
           fetch-depth: 0
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v10
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
 
       - name: Set up Python
         run: |
