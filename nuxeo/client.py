@@ -200,13 +200,11 @@ class NuxeoClient(object):
         if not user_id:
             return user_id
 
-        mapper_copy: dict[str, str] = self.userid_mapper
-
         # Iterate over a copy: the mapper may be updated by other threads.
-        for known_username, uuid_val in mapper_copy.items():
+        for known_username, uuid_val in list(self.userid_mapper.items()):
             if uuid_val == user_id:
                 return known_username
-        if user_id in mapper_copy:
+        if user_id in self.userid_mapper:
             return user_id
 
         path = f"{self.api_path}/user/{quote(user_id, safe='')}"

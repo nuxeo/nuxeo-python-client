@@ -7,12 +7,16 @@ Covers:
   - userid_mapper population (seeding from user entity responses)
   - request() integration    (response JSON wrapping via _translate_user_entity)
   - execute() integration    (end-to-end through request wrapper)
+  - resolve_username         (UUID or username -> username)
 """
+
 from unittest.mock import MagicMock, patch
 
+import pytest
 import requests
 
 from nuxeo.client import NuxeoClient
+from nuxeo.exceptions import HTTPError
 from nuxeo.operations import API
 
 # We do not need to set-up a server and log the current test
@@ -493,3 +497,153 @@ class TestExecuteIntegration:
             check_params=False,
         )
         assert result == b""
+
+
+# ===================================================================
+#  resolve_username - UUID or username -> username
+# ===================================================================
+
+
+class _MutatingStr(str):
+    """A str that adds an entry to *mapper* whenever it is compared,
+    simulating another thread updating the mapper mid-lookup."""
+
+    __hash__ = str.__hash__
+
+    def __new__(cls, value, mapper):
+        obj = super().__new__(cls, value)
+        obj.mapper = mapper
+        return obj
+
+    def __eq__(self, other):
+        self.mapper[f"other-{len(self.mapper)}"] = "other-uuid"
+        return str.__eq__(self, other)
+
+
+class TestResolveUsername:
+    """Verify NuxeoClient.resolve_username() through the real request() path."""
+
+    HOST = "http://localhost:8080/nuxeo/"
+
+    def _make_client(self):
+        with patch.object(NuxeoClient, "__init__", lambda self: None):
+            client = NuxeoClient.__new__(NuxeoClient)
+        client.userid_mapper = {}
+        client.host = self.HOST
+        client.api_path = "api/v1"
+        client.schemas = "*"
+        client.repository = "default"
+        client.headers = {}
+        client.client_kwargs = {}
+        client.ssl_verify_needed = True
+        client.auth = MagicMock()
+        client._session = MagicMock()
+        return client
+
+    @staticmethod
+    def _ok(data):
+        resp = MagicMock(spec=requests.Response)
+        resp.status_code = 200
+        resp.raise_for_status = MagicMock()
+        resp.json = MagicMock(return_value=data)
+        return resp
+
+    @staticmethod
+    def _error(status):
+        resp = MagicMock(spec=requests.Response)
+        resp.status_code = status
+        resp.reason = "error"
+        resp.headers = {}
+        resp.json = MagicMock(return_value={"message": f"HTTP {status}"})
+        resp.raise_for_status = MagicMock(side_effect=requests.HTTPError(response=resp))
+        return resp
+
+    @staticmethod
+    def _user(uid, username):
+        return {"entity-type": "user", "id": uid, "properties": {"username": username}}
+
+    def _requested_url(self, client):
+        return client._session.request.call_args[0][1]
+
+    def test_empty_value_is_returned_without_request(self):
+        client = self._make_client()
+        assert client.resolve_username("") == ""
+        assert client.resolve_username(None) is None
+        client._session.request.assert_not_called()
+
+    def test_known_uuid_is_resolved_from_mapper(self):
+        client = self._make_client()
+        client.userid_mapper["alice"] = "uuid-alice"
+        assert client.resolve_username("uuid-alice") == "alice"
+        client._session.request.assert_not_called()
+
+    def test_known_username_is_returned_without_request(self):
+        client = self._make_client()
+        client.userid_mapper["alice"] = "uuid-alice"
+        assert client.resolve_username("alice") == "alice"
+        client._session.request.assert_not_called()
+
+    def test_unknown_uuid_is_fetched_and_seeds_mapper(self):
+        client = self._make_client()
+        client._session.request.return_value = self._ok(
+            self._user("uuid-alice", "alice")
+        )
+
+        assert client.resolve_username("uuid-alice") == "alice"
+        assert client.userid_mapper == {"alice": "uuid-alice"}
+        assert self._requested_url(client) == f"{self.HOST}api/v1/user/uuid-alice"
+
+        # Second call is served from the mapper.
+        assert client.resolve_username("uuid-alice") == "alice"
+        assert client._session.request.call_count == 1
+
+    def test_unknown_username_on_uuid_server_seeds_mapper(self):
+        """Resolving a username fills username -> UUID, which callers rely on
+        to learn their own UUID."""
+        client = self._make_client()
+        client._session.request.return_value = self._ok(
+            self._user("uuid-alice", "alice")
+        )
+
+        assert client.resolve_username("alice") == "alice"
+        assert client.userid_mapper == {"alice": "uuid-alice"}
+
+    def test_server_without_uuids_returns_username_and_keeps_mapper_empty(self):
+        client = self._make_client()
+        client._session.request.return_value = self._ok(self._user("bob", "bob"))
+
+        assert client.resolve_username("bob") == "bob"
+        assert client.userid_mapper == {}
+
+    def test_unknown_user_returns_input(self):
+        client = self._make_client()
+        client._session.request.return_value = self._error(404)
+
+        assert client.resolve_username("ghost") == "ghost"
+        assert client.userid_mapper == {}
+
+    def test_server_error_is_raised(self):
+        client = self._make_client()
+        client._session.request.return_value = self._error(500)
+
+        with pytest.raises(HTTPError) as exc:
+            client.resolve_username("uuid-alice")
+        assert exc.value.status == 500
+
+    def test_value_is_url_encoded(self):
+        client = self._make_client()
+        client._session.request.return_value = self._ok(self._user("a/b c", "a/b c"))
+
+        client.resolve_username("a/b c")
+        assert self._requested_url(client) == f"{self.HOST}api/v1/user/a%2Fb%20c"
+
+    def test_mapper_changing_during_lookup_does_not_break_it(self):
+        """Another thread may add entries while the mapper is scanned."""
+        client = self._make_client()
+        mapper = client.userid_mapper
+        mapper["alice"] = _MutatingStr("uuid-alice", mapper)
+        mapper["bob"] = _MutatingStr("uuid-bob", mapper)
+
+        assert client.resolve_username("uuid-bob") == "bob"
+        assert client.resolve_username("alice") == "alice"
+        client._session.request.assert_not_called()
