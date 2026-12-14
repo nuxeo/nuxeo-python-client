@@ -15,10 +15,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10
+
       - name: Set up Python
-        uses: actions/setup-python@v7
-        with:
-          python-version: 3.13.1 # Maximum supported version
+        run: |
+          uv venv --seed --python 3.13.1 "$RUNNER_TEMP/py" # Maximum supported version
+          echo "$RUNNER_TEMP/py/bin" >> "$GITHUB_PATH"
 
       - name: Install dependencies
         run: python -m pip install -U pip tox
