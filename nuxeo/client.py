@@ -9,7 +9,7 @@ import requests
 from requests.adapters import HTTPAdapter
 from urllib3 import __version__ as urllib3_version
 from urllib3.util.retry import Retry
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 from . import (
     __version__,
     comments,
@@ -183,6 +183,40 @@ class NuxeoClient(object):
             for item in data:
                 self._translate_user_entity(item)
         return data
+
+    def resolve_username(self, user_id, ssl_verify=True):
+        # type: (str, bool) -> str
+        """
+        Return the username for *user_id*, which may be a generated UUID
+        or already a username.
+
+        The ``userid_mapper`` is checked first; the server is only called
+        for unknown values, and the response seeds the mapper.
+
+        :param user_id: the user UUID or username to resolve
+        :return: the username, or *user_id* unchanged if the user does not exist
+        :raises HTTPError: on server errors other than 404
+        """
+        if not user_id:
+            return user_id
+
+        # Iterate over a copy: the mapper may be updated by other threads.
+        for known_username, uuid_val in list(self.userid_mapper.items()):
+            if uuid_val == user_id:
+                return known_username
+        if user_id in self.userid_mapper:
+            return user_id
+
+        path = f"{self.api_path}/user/{quote(user_id, safe='')}"
+        try:
+            data = self.request("GET", path, ssl_verify=ssl_verify).json()
+        except HTTPError as exc:
+            if getattr(exc, "status", None) == 404:
+                return user_id
+            raise
+
+        username = data.get("id") if isinstance(data, dict) else None
+        return username or user_id
 
     def enable_retry(self):
         # type: () -> None
